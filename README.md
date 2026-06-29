@@ -1,23 +1,27 @@
 # claude-switch
 
-A small CLI for toggling [Claude Code](https://claude.ai/code) between two
-providers by rewriting `~/.claude/settings.json`:
+A small CLI for toggling [Claude Code](https://claude.ai/code) between any
+number of provider presets by rewriting `~/.claude/settings.json`:
 
 - **Anthropic Claude** — your Claude subscription via the official API and
   OAuth login.
-- **MiniMax M3** — a third-party model routed through a custom base URL.
+- **Custom providers** — any number of third-party models routed through
+  custom base URLs (e.g. `minimax`, `minimax-2.7`, `glm4.5`, your own
+  gateway, etc.). Add as many as you like.
 
 The switcher is intentionally minimal: it backs up the current settings,
 swaps the `env` block, and preserves every other top-level key in
-`settings.json` (like `skipDangerousModePermissionPrompt`).
+`settings.json` (like `skipDangerousModePermissionPrompt` or
+`enabledPlugins`).
 
 ## Why
 
-If you use Claude Code with a custom model provider (a proxy, a self-hosted
-gateway, an alternative vendor) but also have an Anthropic subscription, you
-can end up editing `~/.claude/settings.json` by hand every time you want to
-swap. This tool does that swap for you, with named commands and a backup
-trail.
+If you use Claude Code with multiple custom model providers — a proxy, a
+self-hosted gateway, multiple alternative vendors, different model
+versions of the same vendor — and also have an Anthropic subscription,
+you can end up editing `~/.claude/settings.json` by hand every time you
+want to swap. This tool gives you named commands for each provider, a
+backup trail, and a list of available presets.
 
 ## Installation
 
@@ -31,20 +35,19 @@ cd claude-code-switcher
 
 The installer:
 
-1. Symlinks `claude-switch`, `claude-anthropic`, and `claude-minimax` into
+1. Installs `claude-switch`, `claude-anthropic`, and `claude-minimax` into
    `~/.local/bin/`. Override the destination with `CLAUDE_SWITCH_BIN_DIR`.
 2. Bootstraps `~/.claude-switcher/presets/` and seeds
    `presets/anthropic.json` (empty env block).
 3. Warns you if `~/.local/bin` isn't on your `PATH`.
 
-If you ran Claude Code at least once on your current provider before
-installing, the minimax preset is **not** auto-captured (the installer
-doesn't touch `settings.json`). See [Capturing your first preset](#capturing-your-first-preset).
+If you want a shim for another provider, run `claude-switch enable <name>`
+after creating its preset (see [Adding a new provider](#adding-a-new-provider)).
 
 ### Manual install
 
-If you prefer not to use the installer, copy the three scripts anywhere on
-your `PATH` and make them executable:
+If you prefer not to use the installer, copy the scripts anywhere on your
+`PATH` and make them executable:
 
 ```bash
 cp claude-switch claude-anthropic claude-minimax ~/.local/bin/
@@ -54,44 +57,52 @@ chmod +x ~/.local/bin/claude-*
 ## Usage
 
 ```bash
-claude-switch status       # show which provider is currently active
-claude-switch anthropic    # write the anthropic preset into settings.json
-claude-switch minimax      # write the minimax preset into settings.json
-claude-switch save-current [name]  # re-capture current env as a preset
+claude-switch <name>          # switch to preset <name>
+claude-switch list            # show all available presets, mark active
+claude-switch status          # show current provider and env
+claude-switch save-current <name>   # capture current env as a preset
+claude-switch enable <name>   # create a shim: claude-<name>
 claude-switch help
 ```
 
-Plus the convenience shims:
+Plus the convenience shims (one per enabled provider):
 
 ```bash
-claude-anthropic           # alias for: claude-switch anthropic
-claude-minimax             # alias for: claude-switch minimax
+claude-anthropic              # alias for: claude-switch anthropic
+claude-minimax                # alias for: claude-switch minimax
+claude-glm4.5                 # alias for: claude-switch glm4.5    (after `enable`)
 ```
 
 A typical workflow:
 
 ```bash
-claude-minimax             # switch config to MiniMax M3
-claude                     # launch Claude Code
+claude-minimax                # switch config to MiniMax M3
+claude                        # launch Claude Code
 
 # ... do some work ...
 
-claude-anthropic           # switch config to Anthropic Claude
-claude                     # launch Claude Code
+claude-anthropic              # switch config to Anthropic Claude
+claude                        # launch Claude Code
 ```
 
 The plain `claude` command always uses whatever provider the settings file
-was last switched to.
+was last switched to. Run `claude-switch list` to see which providers are
+available and which is active.
 
 ## Presets
 
-Presets live in `~/.claude-switcher/presets/`, **outside** this repo:
+Presets live in `~/.claude-switcher/presets/`, **outside** this repo.
+There is no fixed list — add as many as you like. The filename (minus
+`.json`) is the preset name:
 
 ```
 ~/.claude-switcher/
   presets/
-    minimax.json          # env block for MiniMax M3 (contains your token)
-    anthropic.json         # empty {} — clears the env so Claude Code uses defaults
+    anthropic.json      # empty {} — clears env, uses Anthropic defaults + OAuth
+    minimax.json        # env block for MiniMax M3 (contains your token)
+    minimax-2.7.json    # another version of MiniMax
+    glm4.5.json         # GLM 4.5
+    my-gateway.json     # your own self-hosted gateway
 ```
 
 Each preset is a JSON object whose keys become the `env` block in
@@ -99,26 +110,49 @@ Each preset is a JSON object whose keys become the `env` block in
 clears the env block entirely, after which Claude Code falls back to its
 built-in defaults (`api.anthropic.com` + OAuth).
 
-### Capturing your first preset
+## Adding a new provider
 
-If `~/.claude-switcher/presets/minimax.json` doesn't exist yet (e.g. fresh
-install on a machine that was already configured for a custom provider), the
-switcher auto-captures the current `settings.json` env block the first time
-you run it. If you want to force a re-capture:
+The workflow for adding a new provider (e.g. `glm4.5`):
+
+1. **Configure `settings.json` for the new provider.** Either edit
+   `~/.claude/settings.json` by hand, or run Claude Code pointing at the
+   new provider's base URL + auth token (via `ANTHROPIC_BASE_URL` and
+   `ANTHROPIC_AUTH_TOKEN` env vars, or directly in `settings.json`).
+   Verify the config works by running `claude` once.
+
+2. **Capture the working config as a preset** (so you can return to it
+   later):
+   ```bash
+   claude-switch save-current glm4.5
+   ```
+   This reads the current `env` block from `settings.json` and writes it
+   to `~/.claude-switcher/presets/glm4.5.json` with `chmod 600`.
+
+3. **Optionally create a shim** for ergonomic switching:
+   ```bash
+   claude-switch enable glm4.5
+   ```
+   This writes `~/.local/bin/claude-glm4.5` — a tiny script that runs
+   `claude-switch glm4.5`. After this, `claude-glm4.5` switches providers
+   and `claude` launches.
+
+To switch between providers at any point:
 
 ```bash
-# While your current config points at MiniMax:
-claude-switch save-current minimax
-
-# Or capture it under a different name:
-claude-switch save-current work
+claude-switch list            # see all available presets
+claude-switch glm4.5          # switch to glm4.5 (or use the shim)
+claude                        # launch Claude Code
 ```
 
 ### Editing a preset directly
 
-You can edit `~/.claude-switcher/presets/minimax.json` by hand to update
-your token or any other value. The file is just JSON. The switcher never
-modifies preset files except via `save-current`.
+You can edit any `~/.claude-switcher/presets/<name>.json` file by hand
+to update the token or any other value. The file is just JSON. The
+switcher never modifies preset files except via `save-current`.
+
+If you have a fresh install and no preset exists yet for your current
+provider, see [Adding a new provider](#adding-a-new-provider) — the
+`save-current` step creates the preset for you.
 
 ## Preset variables reference
 
@@ -143,13 +177,13 @@ MiniMax M3 preset looks like this (placeholder token — use your own):
 
 | Variable | Purpose |
 | --- | --- |
-| `ANTHROPIC_BASE_URL` | API endpoint Claude Code sends requests to. Points at the MiniMax gateway. |
+| `ANTHROPIC_BASE_URL` | API endpoint Claude Code sends requests to. Points at the provider's gateway. |
 | `ANTHROPIC_AUTH_TOKEN` | Your provider API token. **Never commit this — keep it in the preset file with mode `600`.** |
-| `API_TIMEOUT_MS` | Per-request timeout in milliseconds. Set high (the gateway is slower than direct Anthropic). |
-| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | `"1"` disables non-essential telemetry that the third-party gateway doesn't expect. |
+| `API_TIMEOUT_MS` | Per-request timeout in milliseconds. Set high (third-party gateways are often slower than direct Anthropic). |
+| `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` | `"1"` disables non-essential telemetry that third-party gateways don't expect. |
 | `ANTHROPIC_MODEL` | Model used for the main chat. |
 | `ANTHROPIC_SMALL_FAST_MODEL` | Model used for background tasks (title generation, summarization, etc.). |
-| `ANTHROPIC_DEFAULT_{SONNET,OPUS,HAIKU}_MODEL` | Aliases Claude Code resolves when it sees `claude-sonnet-*`, `claude-opus-*`, or `claude-haiku-*` model names. Point them all at `MiniMax-M3` since the gateway exposes a single model. |
+| `ANTHROPIC_DEFAULT_{SONNET,OPUS,HAIKU}_MODEL` | Aliases Claude Code resolves when it sees `claude-sonnet-*`, `claude-opus-*`, or `claude-haiku-*` model names. Point them all at the same model since most gateways expose a single model. |
 
 The Anthropic preset is just `{}` — clearing the env block tells Claude
 Code to use its built-in defaults (the official Anthropic endpoint) plus
@@ -178,6 +212,7 @@ can't accidentally leave your API token world-readable:
 | `~/.claude/backups/settings.*.json`        | `600` | `claude-switch`       |
 | `~/.claude-switcher/presets/`              | `700` | `claude-switch`, `install.sh` |
 | `~/.claude-switcher/presets/*.json`        | `600` | `claude-switch`, `install.sh` |
+| `~/.local/bin/claude-*` (shims)            | `755` | `claude-switch enable` |
 
 The script sets `umask 077` on entry and additionally does an explicit
 `chmod 600` on each write, so the guarantees hold even if a parent
@@ -192,8 +227,8 @@ cp ~/.claude/backups/settings.<timestamp>.json ~/.claude/settings.json
 ## Uninstallation
 
 ```bash
-# Remove the symlinks (or copied scripts)
-rm ~/.local/bin/claude-switch ~/.local/bin/claude-anthropic ~/.local/bin/claude-minimax
+# Remove the switcher and any shims
+rm ~/.local/bin/claude-switch ~/.local/bin/claude-*
 
 # Optional: remove presets and backups
 rm -rf ~/.claude-switcher ~/.claude/backups/settings.*.json
@@ -213,13 +248,16 @@ LICENSE                # MIT
 README.md
 ```
 
+Additional provider shims (`claude-glm4.5`, `claude-minimax-2.7`, etc.)
+are created by `claude-switch enable <name>` after you add a preset.
+
 ## Security note
 
-The MiniMax preset file contains a provider API token. It's stored in
-`~/.claude-switcher/presets/minimax.json` with permissions enforced at
-`600` by the switcher (see [File permissions](#file-permissions)). The
-token is **not** in this repo and never will be — the repo contains only
-the switcher logic.
+Preset files (e.g. `~/.claude-switcher/presets/minimax.json`) can contain
+API tokens. They're stored with permissions enforced at `600` by the
+switcher (see [File permissions](#file-permissions)). Tokens are **not**
+in this repo and never will be — the repo contains only the switcher
+logic.
 
 If you accidentally commit a preset file, rotate the token immediately.
 

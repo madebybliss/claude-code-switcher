@@ -1,3 +1,12 @@
 #!/usr/bin/env bash
-# claude-anthropic — switch Claude Code's config to Anthropic Claude, then launch
-exec claude-switch anthropic "$@"
+# claude-anthropic — convenience shim for the anthropic preset
+#
+# With no arguments, switches to the anthropic preset (clears the env
+# block, uses Claude Code's defaults + your OAuth login). With arguments,
+# forwards them to claude-switch as if invoked directly (e.g.
+# `claude-anthropic status` is equivalent to `claude-switch status`).
+if [ $# -eq 0 ]; then
+  exec claude-switch anthropic
+else
+  exec claude-switch "$@"
+fi

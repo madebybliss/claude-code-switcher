@@ -82,10 +82,15 @@ echo
 echo "Done."
 echo
 echo "Quick start:"
-echo "  claude-switch status            # show current provider"
-echo "  claude-switch anthropic         # switch to Anthropic Claude"
-echo "  claude-switch minimax           # switch to MiniMax M3"
+echo "  claude-switch list              # show all available presets"
+echo "  claude-switch status            # show current provider + env"
+echo "  claude-switch <name>            # switch to a preset"
 echo "  claude                          # launch Claude Code"
+echo
+echo "Adding more providers:"
+echo "  1. Edit ~/.claude/settings.json so env matches the new provider"
+echo "  2. claude-switch save-current <name>    # capture as a preset"
+echo "  3. claude-switch enable <name>          # optional: create a shim"
 echo
 echo "If you're switching to Anthropic for the first time, run \`claude login\`"
 echo "to authenticate with your Claude subscription before launching."

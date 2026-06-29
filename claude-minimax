@@ -1,3 +1,15 @@
 #!/usr/bin/env bash
-# claude-minimax — switch Claude Code's config to MiniMax M3, then launch
-exec claude-switch minimax "$@"
+# claude-minimax — convenience shim for the minimax preset
+#
+# With no arguments, switches to the minimax preset. With arguments,
+# forwards them to claude-switch as if invoked directly (e.g.
+# `claude-minimax status` is equivalent to `claude-switch status`).
+#
+# The preset name and this script's filename are coupled — rename this
+# file (or create a new one via `claude-switch enable <name>`) to match
+# the preset you want to switch to by default.
+if [ $# -eq 0 ]; then
+  exec claude-switch minimax
+else
+  exec claude-switch "$@"
+fi

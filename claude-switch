@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# claude-switch — toggle Claude Code's settings.json between MiniMax M3 and Anthropic Claude
+# claude-switch — toggle Claude Code's settings.json between provider presets
 #
 # Usage:
-#   claude-switch anthropic   # write anthropic preset into settings.json
-#   claude-switch minimax     # write minimax preset into settings.json
-#   claude-switch status      # show which provider is currently active
-#   claude-switch save-current # capture current settings.json env block as a preset
+#   claude-switch <name>           # switch to preset <name>
+#   claude-switch list             # show all available presets, mark active
+#   claude-switch status           # show current provider and env
+#   claude-switch save-current [name]   # capture current env as a preset
+#   claude-switch enable <name>    # create a shim: claude-<name>
 #   claude-switch help
 #
-# After switching, run `claude` to launch Claude Code with the new config.
-#
-# Presets live in ~/.claude-switcher/presets/{minimax,anthropic}.json
-# Each preset is a JSON object whose keys are the env vars to set in
-# settings.json. Use {} to clear the env block.
+# Presets live in ~/.claude-switcher/presets/<name>.json. Each preset is a
+# JSON object whose keys become env vars in settings.json. Use {} to clear
+# the env block and use Anthropic defaults + OAuth. Common presets:
+# anthropic (empty env), minimax, minimax-2.7, glm4.5, etc. — add as many
+# as you like.
 
 set -euo pipefail
 
@@ -25,54 +26,75 @@ umask 077
 SETTINGS="$HOME/.claude/settings.json"
 BACKUP_DIR="$HOME/.claude/backups"
 PRESET_DIR="$HOME/.claude-switcher/presets"
-MINIMAX_PRESET="$PRESET_DIR/minimax.json"
-ANTHROPIC_PRESET="$PRESET_DIR/anthropic.json"
+BIN_DIR="${CLAUDE_SWITCH_BIN_DIR:-$HOME/.local/bin}"
+
+# A preset name is what appears between PRESET_DIR and .json, and between
+# BIN_DIR/ and the shim command. Restrict to a safe character set so we
+# can safely interpolate into paths.
+NAME_RE='^[A-Za-z0-9._-]+$'
 
 usage() {
-  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
 }
 
+# Print one preset name per line. Names are sorted for stable output.
+list_preset_names() {
+  local f
+  for f in "$PRESET_DIR"/*.json; do
+    [[ -e "$f" ]] || continue
+    basename "$f" .json
+  done | sort
+}
+
+# Print the name of the preset whose env block matches the current
+# settings.json, or "custom" if no preset matches, or "unknown" if
+# settings.json can't be read.
 current_provider() {
-  python3 - "$SETTINGS" <<'PY'
-import json, sys
+  python3 - "$SETTINGS" "$PRESET_DIR" <<'PY'
+import json, os, sys
+settings_path, preset_dir = sys.argv[1], sys.argv[2]
 try:
-    data = json.loads(open(sys.argv[1]).read())
-    url = data.get("env", {}).get("ANTHROPIC_BASE_URL", "")
-    print("minimax" if "minimax" in url else "anthropic")
+    settings = json.loads(open(settings_path).read())
 except Exception:
     print("unknown")
+    sys.exit(0)
+env = settings.get("env", {})
+# Try each preset in sorted order for stable output
+for name in sorted(os.listdir(preset_dir)):
+    if not name.endswith(".json"):
+        continue
+    try:
+        preset = json.loads(open(os.path.join(preset_dir, name)).read())
+    except Exception:
+        continue
+    if preset == env:
+        print(name[:-5])  # strip .json
+        sys.exit(0)
+if not env:
+    print("custom-empty")
+else:
+    print("custom")
 PY
 }
 
-ensure_presets() {
+# Seed the anthropic preset (empty env) if it doesn't exist. We don't
+# touch any other preset automatically.
+ensure_anthropic_preset() {
   if [[ ! -d "$PRESET_DIR" ]]; then
     mkdir -p "$PRESET_DIR"
   fi
-  # Always tighten perms on the preset dir, even if it already existed
   chmod 700 "$PRESET_DIR"
-
-  if [[ ! -f "$ANTHROPIC_PRESET" ]]; then
-    printf '{}\n' > "$ANTHROPIC_PRESET"
+  if [[ ! -f "$PRESET_DIR/anthropic.json" ]]; then
+    printf '{}\n' > "$PRESET_DIR/anthropic.json"
+    echo "Seeded $PRESET_DIR/anthropic.json (empty env)"
   fi
-  chmod 600 "$ANTHROPIC_PRESET"
-
-  # Only auto-capture minimax preset if it doesn't already exist
-  if [[ ! -f "$MINIMAX_PRESET" && -f "$SETTINGS" ]]; then
-    python3 - "$SETTINGS" "$MINIMAX_PRESET" <<'PY'
-import json, sys
-data = json.loads(open(sys.argv[1]).read())
-open(sys.argv[2], "w").write(json.dumps(data.get("env", {}), indent=2) + "\n")
-PY
-    echo "Captured current settings as minimax preset: $MINIMAX_PRESET"
-  fi
-  # Tighten perms on the captured minimax preset too, in case it predates
-  # the perms enforcement
-  [[ -f "$MINIMAX_PRESET" ]] && chmod 600 "$MINIMAX_PRESET"
+  chmod 600 "$PRESET_DIR/anthropic.json" 2>/dev/null || true
+  # Tighten perms on every other preset file too
+  find "$PRESET_DIR" -maxdepth 1 -type f -name '*.json' \
+    -exec chmod 600 {} + 2>/dev/null || true
 }
 
-# Tighten perms on the live settings.json and the backups directory. The
-# settings.json is owned by Claude Code, not by this script, but it can
-# contain the API token in its env block, so we lock it down too.
+# Tighten perms on the live settings.json and the backups directory.
 ensure_settings_perms() {
   if [[ -f "$SETTINGS" ]]; then
     chmod 600 "$SETTINGS"
@@ -87,9 +109,8 @@ ensure_settings_perms() {
 backup_settings() {
   mkdir -p "$BACKUP_DIR"
   chmod 700 "$BACKUP_DIR"
-  # Also tighten perms on any pre-existing backup files (in case they
-  # predate the perms enforcement or were created by another tool)
-  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'settings.*.json' -exec chmod 600 {} + 2>/dev/null || true
+  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'settings.*.json' \
+    -exec chmod 600 {} + 2>/dev/null || true
   local ts dest
   ts=$(date +%Y%m%d-%H%M%S)
   dest="$BACKUP_DIR/settings.$ts.json"
@@ -98,42 +119,59 @@ backup_settings() {
   echo "Backed up to $dest"
 }
 
+cmd_list() {
+  echo "Available presets (in $PRESET_DIR):"
+  local current
+  current=$(current_provider)
+  local found=0
+  local name
+  for name in $(list_preset_names); do
+    found=1
+    if [[ "$name" == "$current" ]]; then
+      printf "  * %-20s  (active)\n" "$name"
+    else
+      printf "    %-20s\n" "$name"
+    fi
+  done
+  if [[ $found -eq 0 ]]; then
+    echo "  (none yet — run 'claude-switch save-current <name>' to create one)"
+  fi
+}
+
 cmd_status() {
-  echo "Provider: $(current_provider)"
-  echo "Settings: $SETTINGS"
+  echo "Active provider: $(current_provider)"
+  echo "Settings:        $SETTINGS"
   echo
+  echo "Effective env:"
   python3 - "$SETTINGS" <<'PY'
 import json, sys
 data = json.loads(open(sys.argv[1]).read())
 env = data.get("env", {})
-keys = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL"]
+keys = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_MODEL",
+        "ANTHROPIC_SMALL_FAST_MODEL"]
 for k in keys:
     v = env.get(k, "<unset>")
     if k == "ANTHROPIC_AUTH_TOKEN" and v != "<unset>":
         v = v[:10] + "..." + v[-4:] if len(v) > 14 else "***"
     print(f"  {k}: {v}")
 PY
+  echo
+  cmd_list
 }
 
 cmd_switch() {
-  local target="$1"
-  local preset
-
-  case "$target" in
-    anthropic) preset="$ANTHROPIC_PRESET" ;;
-    minimax)   preset="$MINIMAX_PRESET" ;;
-    *)
-      echo "error: unknown provider '$target'" >&2
-      exit 1
-      ;;
-  esac
-
-  if [[ ! -f "$preset" ]]; then
-    echo "error: preset not found: $preset" >&2
-    echo "  run 'claude-switch save-current' to create it" >&2
+  local name="$1"
+  if [[ ! "$name" =~ $NAME_RE ]]; then
+    echo "error: invalid preset name '$name' (allowed: letters, digits, '.', '_', '-')" >&2
     exit 1
   fi
-
+  local preset="$PRESET_DIR/$name.json"
+  if [[ ! -f "$preset" ]]; then
+    echo "error: no preset named '$name'" >&2
+    echo "  run 'claude-switch list' to see available presets" >&2
+    echo "  run 'claude-switch save-current $name' to create it from current settings" >&2
+    exit 1
+  fi
   if [[ ! -f "$SETTINGS" ]]; then
     echo "error: $SETTINGS does not exist" >&2
     exit 1
@@ -165,7 +203,7 @@ PY
   mv "$tmp" "$SETTINGS"
   chmod 600 "$SETTINGS"
 
-  echo "Switched to: $target"
+  echo "Switched to: $name"
   echo "Run \`claude\` to launch."
 }
 
@@ -174,8 +212,19 @@ cmd_save_current() {
     echo "error: $SETTINGS does not exist" >&2
     exit 1
   fi
-  local target="${1:-minimax}"
-  local dest="$PRESET_DIR/$target.json"
+  local name="${1:-}"
+  if [[ -z "$name" ]]; then
+    echo "error: usage: claude-switch save-current <name>" >&2
+    exit 1
+  fi
+  if [[ ! "$name" =~ $NAME_RE ]]; then
+    echo "error: invalid preset name '$name' (allowed: letters, digits, '.', '_', '-')" >&2
+    exit 1
+  fi
+  local dest="$PRESET_DIR/$name.json"
+  if [[ -f "$dest" ]]; then
+    echo "warning: overwriting existing preset: $dest" >&2
+  fi
   python3 - "$SETTINGS" "$dest" <<'PY'
 import json, sys
 data = json.loads(open(sys.argv[1]).read())
@@ -185,29 +234,79 @@ PY
   echo "Saved current env block to: $dest"
 }
 
-ensure_presets
+cmd_enable() {
+  local name="${1:-}"
+  if [[ -z "$name" ]]; then
+    echo "error: usage: claude-switch enable <name>" >&2
+    exit 1
+  fi
+  if [[ ! "$name" =~ $NAME_RE ]]; then
+    echo "error: invalid name '$name' (allowed: letters, digits, '.', '_', '-')" >&2
+    exit 1
+  fi
+  local preset="$PRESET_DIR/$name.json"
+  if [[ ! -f "$preset" ]]; then
+    echo "error: no preset named '$name' (no $preset)" >&2
+    echo "  run 'claude-switch save-current $name' first" >&2
+    exit 1
+  fi
+
+  if [[ ! -d "$BIN_DIR" ]]; then
+    mkdir -p "$BIN_DIR"
+  fi
+  chmod 700 "$BIN_DIR"
+
+  local shim="$BIN_DIR/claude-$name"
+
+  if [[ -L "$shim" || -e "$shim" ]]; then
+    mv "$shim" "${shim}.bak.$(date +%Y%m%d-%H%M%S)"
+    echo "Backed up existing $shim"
+  fi
+  # The shim is a small script that, with no arguments, switches to the
+  # preset; with arguments, forwards them to claude-switch (so
+  # `claude-<name> status` is equivalent to `claude-switch status`).
+  cat > "$shim" <<EOF
+#!/usr/bin/env bash
+# Auto-generated by claude-switch — shim for the "$name" preset.
+if [ \$# -eq 0 ]; then
+  exec claude-switch "$name"
+else
+  exec claude-switch "\$@"
+fi
+EOF
+  chmod 755 "$shim"
+  echo "Enabled: $shim"
+  echo "Run \`claude-$name\` to switch and \`claude\` to launch."
+}
+
+ensure_anthropic_preset
 ensure_settings_perms
 
 cmd="${1:-help}"
 shift || true
 
 case "$cmd" in
-  anthropic|minimax)
-    cmd_switch "$cmd" "$@"
+  list)
+    cmd_list
     ;;
   status)
     cmd_status
     ;;
   save-current)
-    # Optional arg: which preset name to save to (default: minimax)
-    cmd_save_current "${1:-minimax}"
+    cmd_save_current "${1:-}"
+    ;;
+  enable)
+    cmd_enable "${1:-}"
     ;;
   help|-h|--help)
     usage
     ;;
-  *)
-    echo "error: unknown command '$cmd'" >&2
+  -*)
+    echo "error: unknown flag '$cmd'" >&2
     usage >&2
     exit 1
+    ;;
+  *)
+    cmd_switch "$cmd" "$@"
     ;;
 esac
