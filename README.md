@@ -23,6 +23,58 @@ you can end up editing `~/.claude/settings.json` by hand every time you
 want to swap. This tool gives you named commands for each provider, a
 backup trail, and a list of available presets.
 
+## How it works
+
+```
+  ~/.claude-switcher/presets/        ~/.claude/settings.json
+  ┌───────────────────────┐          ┌──────────────────────────────┐
+  │  anthropic.json   {}  │          │ env: { ... active config ... }│
+  │  minimax.json   {...} │◀─writes─▶│ skipDangerousMode... : true  │
+  │  minimax-2.7.json    │  (swap)   │ enabledPlugins: { ... }       │
+  │  glm4.5.json         │          └─────────────┬────────────────┘
+  │  my-gateway.json     │                        │ reads
+  └───────────────────────┘                        ▼
+                                          ┌──────────────────┐
+                                          │     claude       │
+                                          └──────────────────┘
+```
+
+A **preset** is a JSON file in `~/.claude-switcher/presets/`. Its
+contents are the `env` block that should be in `settings.json` when
+that provider is active.
+
+`claude-switch <name>` does this, in order:
+
+1. Backs up the current `settings.json` to
+   `~/.claude/backups/settings.<timestamp>.json`.
+2. Replaces the `env` block in `settings.json` with the contents of
+   `presets/<name>.json`, leaving every other top-level key untouched.
+3. Sets `chmod 600` on the new `settings.json` (in case your umask is
+   loose).
+
+`claude` then reads `settings.json` and uses whatever's in `env`. The
+plain `claude` command doesn't know or care which preset is active —
+it just reads the file.
+
+### Important gotcha: `save-current` reads from `settings.json`, not your shell
+
+`save-current <name>` captures the **`env` block of `settings.json`** as
+a new preset. It does *not* read env vars from your current shell.
+
+This means: if you tried a new provider by setting shell env vars
+(`ANTHROPIC_BASE_URL=... ANTHROPIC_AUTH_TOKEN=... claude`) and never
+wrote those into `settings.json`, then `save-current` will capture the
+*old* config, not the new one.
+
+To add a new provider correctly, you have two options:
+
+- **Edit `settings.json` directly** with the new env block, then run
+  `save-current`. The new values will be captured.
+- **Launch `claude` once with the new env vars in the shell** and hope
+  Claude Code writes them into `settings.json`, then run `save-current`.
+  This depends on Claude Code's behavior, which isn't documented here,
+  so editing the file directly is the more reliable option.
+
 ## Installation
 
 Requirements: `bash`, `python3` (3.6+). `jq` is **not** required.
@@ -114,11 +166,15 @@ built-in defaults (`api.anthropic.com` + OAuth).
 
 The workflow for adding a new provider (e.g. `glm4.5`):
 
-1. **Configure `settings.json` for the new provider.** Either edit
-   `~/.claude/settings.json` by hand, or run Claude Code pointing at the
-   new provider's base URL + auth token (via `ANTHROPIC_BASE_URL` and
-   `ANTHROPIC_AUTH_TOKEN` env vars, or directly in `settings.json`).
-   Verify the config works by running `claude` once.
+1. **Edit `~/.claude/settings.json` to set the `env` block for the new
+   provider.** See the [Preset variables reference](#preset-variables-reference)
+   for the env var names. The most reliable approach is to edit the file
+   directly with your preferred values, then run `claude` once to verify
+   it works.
+
+   > Setting env vars in your shell (`ANTHROPIC_BASE_URL=... claude`)
+   > does **not** write to `settings.json`, so `save-current` (next step)
+   > wouldn't see them. See the gotcha in [How it works](#how-it-works).
 
 2. **Capture the working config as a preset** (so you can return to it
    later):
@@ -223,6 +279,59 @@ To restore an old config manually:
 ```bash
 cp ~/.claude/backups/settings.<timestamp>.json ~/.claude/settings.json
 ```
+
+## Troubleshooting
+
+**`claude-switch foo` says "no preset named 'foo'".**
+The preset file doesn't exist. Run `claude-switch list` to see what
+names are available. If you haven't created the preset yet, see
+[Adding a new provider](#adding-a-new-provider).
+
+**`claude-foo` (a shim) is "command not found" after I ran `enable`.**
+The shim lives in `~/.local/bin/` by default. Either `~/.local/bin` is
+not on your `PATH`, or you set `CLAUDE_SWITCH_BIN_DIR` to somewhere
+else when running install.sh. Check with `ls ~/.local/bin/claude-foo`
+and `echo "$PATH"`.
+
+**After switching to `anthropic`, `claude` fails with an auth / OAuth error.**
+You haven't logged in to your Claude subscription on this machine. Run
+`claude login` once (no env switching needed — it'll use the empty env
+block that the anthropic preset sets).
+
+**`claude` still uses the old provider after I switched.**
+Either (a) you have `ANTHROPIC_BASE_URL` or `ANTHROPIC_AUTH_TOKEN` set
+as a shell env var, which takes precedence over `settings.json`; or
+(b) you have a different `claude` binary in the way. Run `claude-switch
+status` to see what's in `settings.json`, then `env | grep ANTHROPIC`
+to check for shell-level overrides.
+
+**`save-current foo` captured the wrong config.**
+`save-current` reads from `settings.json`, not from your current shell
+env vars. See the gotcha at the top of [How it works](#how-it-works) —
+you need to either edit `settings.json` directly, or launch `claude`
+once with the new env vars in the shell *and* let Claude Code write
+them to `settings.json` (not all versions do this; editing the file
+directly is more reliable).
+
+**"Permission denied" reading a preset file.**
+The preset was created or edited with loose permissions. Run
+`chmod 600 ~/.claude-switcher/presets/*.json` to fix it. The switcher
+also tightens perms automatically on every run.
+
+**I want to remove a preset.**
+Just delete the file:
+```bash
+rm ~/.claude-switcher/presets/foo.json
+```
+The active config is unchanged — `claude-switch` will only switch to
+`foo` if you re-create the preset.
+
+**I want to remove a shim.**
+```bash
+rm ~/.local/bin/claude-foo
+```
+The underlying preset is unchanged — you can still switch to it via
+`claude-switch foo`.
 
 ## Uninstallation
 
