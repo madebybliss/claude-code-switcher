@@ -1,0 +1,15 @@
+# Claude Code session data (auto-created when you run `claude` in this dir)
+/.claude/
+
+# Local presets dir, in case you ever copy one into the project
+/presets/
+
+# Editor / OS noise
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/
+
+# Test artifacts
+*.bak.*

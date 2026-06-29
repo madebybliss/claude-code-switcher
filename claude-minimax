@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# claude-minimax — switch Claude Code's config to MiniMax M3, then launch
+exec claude-switch minimax "$@"

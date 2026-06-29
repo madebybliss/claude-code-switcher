@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# claude-anthropic — switch Claude Code's config to Anthropic Claude, then launch
+exec claude-switch anthropic "$@"
